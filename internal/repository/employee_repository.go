@@ -1068,25 +1068,11 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 		),
 
 		employee_days AS (
-			SELECT
-				e.id AS employee_id,
+			SELECT e.id AS employee_id,
 				w.work_date,
-				w.day_value,
-				LEAST(w.day_value, COALESCE(l.leave_value, 0)) AS leave_value
+				w.day_value
 			FROM working_days w
 				CROSS JOIN %[2]s e
-
-				LEFT JOIN LATERAL (
-					SELECT SUM(CASE WHEN lr.requested_days < 1
-									THEN lr.requested_days
-									ELSE 1 END) AS leave_value
-					FROM %[3]s lr
-					WHERE lr.employee_id = e.id
-					  AND lr.deleted = false
-					  AND lr.status = 'APPROVED'
-					  AND w.work_date BETWEEN lr.start_date AND lr.end_date
-				) l ON true
-
 			WHERE w.work_date BETWEEN e.hire_date
 				AND COALESCE(e.leave_date, DATE '9999-12-31')
 			  AND EXISTS (
@@ -1099,12 +1085,28 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 			  )
 		),
 
-		totals AS (
-			SELECT employee_id,
-				SUM(day_value - leave_value) AS worked_days,
-				SUM(leave_value)             AS used_leave_days,
-				SUM(day_value)               AS work_days
+		work_totals AS (
+			SELECT employee_id, SUM(day_value) AS work_days
 			FROM employee_days
+			GROUP BY employee_id
+		),
+
+		leave_per_request AS (
+			SELECT lr.employee_id,
+				lr.id AS leave_id,
+				LEAST(lr.requested_days, SUM(ed.day_value)) AS leave_value
+			FROM employee_days ed
+			JOIN %[3]s lr
+			  ON lr.employee_id = ed.employee_id
+			 AND lr.deleted = false
+			 AND lr.status = 'APPROVED'
+			 AND ed.work_date BETWEEN lr.start_date AND lr.end_date
+			GROUP BY lr.employee_id, lr.id, lr.requested_days
+		),
+
+		leave_totals AS (
+			SELECT employee_id, SUM(leave_value) AS used_leave_days
+			FROM leave_per_request
 			GROUP BY employee_id
 		)
 
@@ -1128,13 +1130,14 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 			e.hire_date,
 			e.leave_date,
 
-			COALESCE(t.worked_days, 0)     AS worked_days,
-			COALESCE(t.used_leave_days, 0) AS used_leave_days,
-			COALESCE(t.work_days, 0)       AS work_days
+			GREATEST(wt.work_days - COALESCE(lt.used_leave_days, 0), 0) AS worked_days,
+			COALESCE(lt.used_leave_days, 0)                             AS used_leave_days,
+			wt.work_days                                                AS work_days
 
 		FROM %[2]s e
 
-		JOIN totals t ON t.employee_id = e.id
+		JOIN work_totals wt ON wt.employee_id = e.id
+		LEFT JOIN leave_totals lt ON lt.employee_id = e.id
 
 		JOIN LATERAL (
 			SELECT wi.*
