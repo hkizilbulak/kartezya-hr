@@ -1054,102 +1054,128 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 				INTERVAL '1 day'
 			)::date AS work_date
 		),
-		
+
 		working_days AS (
 			SELECT date_range.work_date,
-                                CASE 
-                                        WHEN h.id IS NOT NULL AND h.is_full_day = false THEN 0.5
-                                        ELSE 1.0
-                                END AS day_value
-                        FROM date_range
-                        LEFT JOIN %s h ON h.holiday_date = date_range.work_date
-                        WHERE EXTRACT(DOW FROM date_range.work_date) NOT IN (0,6)
-                          AND (h.id IS NULL OR h.is_full_day = false)
+				CASE
+					WHEN h.id IS NOT NULL AND h.is_full_day = false THEN 0.5
+					ELSE 1.0
+				END AS day_value
+			FROM date_range
+			LEFT JOIN %[1]s h ON h.holiday_date = date_range.work_date
+			WHERE EXTRACT(DOW FROM date_range.work_date) NOT IN (0, 6)
+			  AND (h.id IS NULL OR h.is_full_day = false)
 		),
-		
+
 		employee_days AS (
 			SELECT
 				e.id AS employee_id,
-                                w.work_date,
-                                w.day_value,
-                                wi.start_date AS team_start_date,
-				wi.end_date   AS team_end_date,
-				wi.company_id,
-				wi.department_id,
-				CASE
-					WHEN lr.id IS NOT NULL THEN 'LEAVE'
-					ELSE 'WORK'
-					END AS day_type
+				w.work_date,
+				w.day_value,
+				LEAST(w.day_value, COALESCE(l.leave_value, 0)) AS leave_value
 			FROM working_days w
-				CROSS JOIN %s e
-			
-				LEFT JOIN %s wi
-					ON wi.employee_id = e.id AND wi.deleted = false
-						AND w.work_date BETWEEN wi.start_date
-						   AND COALESCE(wi.end_date, DATE '9999-12-31')
-			
-				LEFT JOIN %s lr
-					ON lr.employee_id = e.id AND lr.deleted = false
-						AND w.work_date BETWEEN lr.start_date AND lr.end_date
-						AND lr.status = 'APPROVED'
-			
-			WHERE
-				w.work_date BETWEEN e.hire_date
+				CROSS JOIN %[2]s e
+
+				LEFT JOIN LATERAL (
+					SELECT SUM(CASE WHEN lr.requested_days < 1
+									THEN lr.requested_days
+									ELSE 1 END) AS leave_value
+					FROM %[3]s lr
+					WHERE lr.employee_id = e.id
+					  AND lr.deleted = false
+					  AND lr.status = 'APPROVED'
+					  AND w.work_date BETWEEN lr.start_date AND lr.end_date
+				) l ON true
+
+			WHERE w.work_date BETWEEN e.hire_date
 				AND COALESCE(e.leave_date, DATE '9999-12-31')
-			  AND wi.id IS NOT NULL
+			  AND EXISTS (
+					SELECT 1
+					FROM %[4]s wi
+					WHERE wi.employee_id = e.id
+					  AND wi.deleted = false
+					  AND w.work_date BETWEEN wi.start_date
+						AND COALESCE(wi.end_date, DATE '9999-12-31')
+			  )
+		),
+
+		totals AS (
+			SELECT employee_id,
+				SUM(day_value - leave_value) AS worked_days,
+				SUM(leave_value)             AS used_leave_days,
+				SUM(day_value)               AS work_days
+			FROM employee_days
+			GROUP BY employee_id
 		)
-		
+
 		SELECT
 			e.id,
 			e.identity_no,
 			cg.current_grade,
 			e.first_name,
 			e.last_name,
-			
+
 			c.id   AS company_id,
 			c.name AS company_name,
-			
+
 			d.id   AS department_id,
 			d.name AS department_name,
 			d.manager AS manager,
 
-			MIN(ed.team_start_date) AS team_start_date,
-			MAX(ed.team_end_date)   AS team_end_date,
-			
+			lw.start_date AS team_start_date,
+			lw.end_date   AS team_end_date,
+
 			e.hire_date,
 			e.leave_date,
-		
-			COALESCE(SUM(CASE WHEN ed.day_type = 'WORK' THEN ed.day_value ELSE 0 END), 0) AS worked_days,
-                        COALESCE(SUM(CASE WHEN ed.day_type = 'LEAVE' THEN ed.day_value ELSE 0 END), 0) AS used_leave_days,
-                        COALESCE(SUM(ed.day_value), 0) AS work_days
-		
-		FROM employee_days ed
-		
-		JOIN %s e ON e.id = ed.employee_id
-		
-		LEFT JOIN %s c ON c.id = ed.company_id
-		LEFT JOIN %s d ON d.id = ed.department_id
-		
+
+			COALESCE(t.worked_days, 0)     AS worked_days,
+			COALESCE(t.used_leave_days, 0) AS used_leave_days,
+			COALESCE(t.work_days, 0)       AS work_days
+
+		FROM %[2]s e
+
+		JOIN totals t ON t.employee_id = e.id
+
+		JOIN LATERAL (
+			SELECT wi.*
+			FROM %[4]s wi
+			WHERE wi.employee_id = e.id
+			  AND wi.deleted = false
+			  AND wi.start_date <= $2::date
+			  AND COALESCE(wi.end_date, DATE '9999-12-31') >= $1::date
+			ORDER BY wi.start_date DESC, wi.id DESC
+			LIMIT 1
+		) lw ON true
+
+		LEFT JOIN %[5]s c ON c.id = lw.company_id
+		LEFT JOIN %[6]s d ON d.id = lw.department_id
+
 		LEFT JOIN (
-%s
+%[7]s
 		) cg ON cg.employee_id = e.id
-		
+
 		WHERE 1=1`,
-		holidays, employees, workInfo, leaveRequests,
-		employees, companies, departments, currentGradeSelect)
+		holidays,           // %[1]s
+		employees,          // %[2]s
+		leaveRequests,      // %[3]s
+		workInfo,           // %[4]s
+		companies,          // %[5]s
+		departments,        // %[6]s
+		currentGradeSelect, // %[7]s
+	)
 
 	// Build dynamic parameters list
 	params := []interface{}{startDate, endDate}
 	paramCounter := 3
 
-	// Add company filter if provided
+	// Add company filter if provided (latest work_information record)
 	if companyID != nil {
 		query += fmt.Sprintf("\n\t\t\tAND c.id = $%d", paramCounter)
 		params = append(params, *companyID)
 		paramCounter++
 	}
 
-	// Add department filter with IN operator if provided
+	// Add department filter with IN operator if provided (latest work_information record)
 	if len(departmentIDs) > 0 {
 		placeholders := make([]string, 0, len(departmentIDs))
 		for _, departmentID := range departmentIDs {
@@ -1176,23 +1202,7 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 		query += "\n\t\t\tAND e.leave_date IS NULL"
 	}
 
-	// Add GROUP BY and ORDER BY
-	query += `
-		GROUP BY
-			e.id,
-			e.identity_no,
-			cg.current_grade,
-			e.first_name,
-			e.last_name,
-			c.id,
-			c.name,
-			d.id,
-			d.name,
-			d.manager,
-			e.hire_date,
-			e.leave_date
-		ORDER BY e.id
-	`
+	query += "\n\t\tORDER BY e.id"
 
 	err := r.db.Raw(query, params...).Scan(&rows).Error
 	return rows, err
