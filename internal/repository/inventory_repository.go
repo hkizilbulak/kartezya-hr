@@ -9,6 +9,7 @@ import (
 	"kartezya-hr/internal/types"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type InventoryRepository interface {
@@ -17,6 +18,7 @@ type InventoryRepository interface {
 	Update(item *domain.InventoryItem, modifiedBy string) error
 	Delete(id uint, deletedBy string) error
 	GetByID(id uint) (*domain.InventoryItem, error)
+	GetBySerialNumberForUpdate(serialNumber string) (*domain.InventoryItem, error)
 	GetByEmployeeID(employeeID uint) ([]*domain.InventoryItem, error)
 	GetAllWithFilters(limit, offset int, sortParams types.SortParams, filters map[string]interface{}) ([]*domain.InventoryItem, int64, error)
 
@@ -64,12 +66,30 @@ func (r *inventoryRepository) GetByID(id uint) (*domain.InventoryItem, error) {
 	var item domain.InventoryItem
 	err := r.db.Where("id = ? AND deleted = ?", id, false).
 		Preload("Employee").
+		Preload("Employee.EmployeeWorkInformation").
+		Preload("Employee.EmployeeWorkInformation.Company").
 		Preload("Histories", func(db *gorm.DB) *gorm.DB {
 			return db.Where("deleted = ?", false).Order("created_at DESC, id DESC")
 		}).
 		Preload("Histories.Employee").
+		Preload("Histories.Employee.EmployeeWorkInformation").
+		Preload("Histories.Employee.EmployeeWorkInformation.Company").
 		First(&item).Error
 	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *inventoryRepository) GetBySerialNumberForUpdate(serialNumber string) (*domain.InventoryItem, error) {
+	var item domain.InventoryItem
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("serial_number = ?", serialNumber).
+		First(&item).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return &item, nil
@@ -93,6 +113,9 @@ func (r *inventoryRepository) GetHistoriesByItemID(inventoryItemID uint) ([]*dom
 	err := r.db.Where("inventory_item_id = ? AND deleted = ?", inventoryItemID, false).
 		Order("created_at DESC, id DESC").
 		Preload("Employee").
+		Preload("Employee.EmployeeWorkInformation").
+		Preload("Employee.EmployeeWorkInformation.Company").
+		Preload("Employee.EmployeeWorkInformation.Department").
 		Find(&histories).Error
 	return histories, err
 }
@@ -174,7 +197,17 @@ func (r *inventoryRepository) GetAllWithFilters(limit, offset int, sortParams ty
 		query = query.Limit(limit).Offset(offset)
 	}
 
-	if err := query.Preload("Employee").Preload("Employee.EmployeeWorkInformation").Preload("Employee.EmployeeWorkInformation.Company").Find(&items).Error; err != nil {
+	if err := query.
+		Preload("Employee").
+		Preload("Employee.EmployeeWorkInformation").
+		Preload("Employee.EmployeeWorkInformation.Company").
+		Preload("Histories", func(db *gorm.DB) *gorm.DB {
+			return db.Where("deleted = ?", false).Order("created_at DESC, id DESC")
+		}).
+		Preload("Histories.Employee").
+		Preload("Histories.Employee.EmployeeWorkInformation").
+		Preload("Histories.Employee.EmployeeWorkInformation.Company").
+		Find(&items).Error; err != nil {
 		return nil, 0, err
 	}
 

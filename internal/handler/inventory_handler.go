@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -131,6 +132,10 @@ func (h *InventoryHandler) CreateMyItem(c *gin.Context) {
 	}
 
 	if err := h.inventoryService.CreateItem(&item, strconv.FormatUint(uint64(userID), 10)); err != nil {
+		if errors.Is(err, service.ErrSerialNumberInUse) || errors.Is(err, service.ErrSerialNumberExists) {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}
@@ -178,19 +183,9 @@ func (h *InventoryHandler) UpdateMyItem(c *gin.Context) {
 		return
 	}
 
-	importAuthz := false // just a dummy to ensure authz package logic if we didn't import it
-	_ = importAuthz
-
-	// Check if user is trying to edit someone else's item and lacks admin permissions
+	// Check if user is trying to edit someone else's item and lacks inventory management capability
 	isOwner := item.EmployeeID != nil && *item.EmployeeID == employee.ID
-	canManageAll := false
-	for _, role := range roles {
-		// we should actually import authz or check string
-		if role == "ADMIN" || role == "HR" {
-			canManageAll = true
-			break
-		}
-	}
+	canManageAll := authz.HasCapability(roles, authz.CanManageInventory)
 
 	if !isOwner && !canManageAll {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "Not authorized to update this item"})
@@ -264,15 +259,9 @@ func (h *InventoryHandler) DeleteMyItem(c *gin.Context) {
 		return
 	}
 
-	// Check if user is trying to edit someone else's item and lacks admin permissions
+	// Check if user is trying to delete someone else's item and lacks inventory management capability
 	isOwner := item.EmployeeID != nil && *item.EmployeeID == employee.ID
-	canManageAll := false
-	for _, role := range roles {
-		if role == "ADMIN" || role == "HR" {
-			canManageAll = true
-			break
-		}
-	}
+	canManageAll := authz.HasCapability(roles, authz.CanManageInventory)
 
 	if !isOwner && !canManageAll {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "Not authorized to delete this item"})
@@ -340,6 +329,10 @@ func (h *InventoryHandler) AssignItemToEmployee(c *gin.Context) {
 	}
 
 	if err := h.inventoryService.CreateItem(&item, strconv.FormatUint(uint64(userID), 10)); err != nil {
+		if errors.Is(err, service.ErrSerialNumberInUse) || errors.Is(err, service.ErrSerialNumberExists) {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return
 	}

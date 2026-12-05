@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -57,6 +58,16 @@ func (s *stubInventoryRepo) GetByID(id uint) (*domain.InventoryItem, error) {
 	if item, ok := s.items[id]; ok {
 		copied := *item
 		return &copied, nil
+	}
+	return nil, nil
+}
+
+func (s *stubInventoryRepo) GetBySerialNumberForUpdate(serialNumber string) (*domain.InventoryItem, error) {
+	for _, item := range s.items {
+		if item.SerialNumber == serialNumber {
+			copied := *item
+			return &copied, nil
+		}
 	}
 	return nil, nil
 }
@@ -357,5 +368,188 @@ func TestInventoryService_DeleteItem_ClosesHistory(t *testing.T) {
 	}
 	if histories[0].ReturnDate == nil {
 		t.Errorf("expected return_date set on deleted history")
+	}
+}
+
+func TestInventoryService_CreateItem_ReusesReturnedItemBySerialNumber(t *testing.T) {
+	repo := newStubInventoryRepo()
+	svc := NewInventoryService(repo, nil, &stubAuditService{})
+
+	emp1 := uint(10)
+	emp2 := uint(20)
+	asgn1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	item := &domain.InventoryItem{
+		DeviceType:     "Other",
+		Brand:          "Samsung",
+		Model:          "Galaxy Buds 3 Pro",
+		SerialNumber:   "8806095661483",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp1,
+		AssignmentDate: &asgn1,
+	}
+	if err := svc.CreateItem(item, "emp1"); err != nil {
+		t.Fatalf("initial create failed: %v", err)
+	}
+	originalID := item.ID
+
+	// Return item from emp1
+	returned := &domain.InventoryItem{
+		AuditableModel: domain.AuditableModel{ID: originalID},
+		DeviceType:     item.DeviceType,
+		Brand:          item.Brand,
+		Model:          item.Model,
+		SerialNumber:   item.SerialNumber,
+		Status:         domain.InventoryStatusReturned,
+		Notes:          "İade edildi",
+	}
+	if err := svc.UpdateItem(returned, "hr"); err != nil {
+		t.Fatalf("return failed: %v", err)
+	}
+
+	// Emp2 tries to add the same returned device by serial number (with whitespace)
+	asgn2 := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	newItem := &domain.InventoryItem{
+		DeviceType:     "Other",
+		Brand:          "Samsung",
+		Model:          "Galaxy Buds 3 Pro",
+		SerialNumber:   " 8806095661483 ",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp2,
+		AssignmentDate: &asgn2,
+		Notes:          "Yeni kullanıcı teslim aldı",
+	}
+	if err := svc.CreateItem(newItem, "emp2"); err != nil {
+		t.Fatalf("expected returned serial number to be reused, got error: %v", err)
+	}
+
+	if newItem.ID != originalID {
+		t.Errorf("expected reused item ID %d, got %d", originalID, newItem.ID)
+	}
+
+	histories, err := svc.GetItemHistories(originalID)
+	if err != nil {
+		t.Fatalf("failed to get histories: %v", err)
+	}
+	if len(histories) != 2 {
+		t.Fatalf("expected 2 history records (returned + new assigned), got %d", len(histories))
+	}
+	if *histories[0].EmployeeID != emp1 || histories[0].Action != "RETURNED" || histories[0].ReturnDate == nil {
+		t.Errorf("unexpected first history: %+v", histories[0])
+	}
+	if *histories[1].EmployeeID != emp2 || histories[1].Action != "ASSIGNED" || histories[1].ReturnDate != nil {
+		t.Errorf("unexpected second history: %+v", histories[1])
+	}
+
+	emp1Items, _ := svc.GetItemsByEmployeeID(emp1)
+	if len(emp1Items) != 0 {
+		t.Errorf("expected emp1 to have 0 items, got %d", len(emp1Items))
+	}
+	emp2Items, _ := svc.GetItemsByEmployeeID(emp2)
+	if len(emp2Items) != 1 {
+		t.Errorf("expected emp2 to have 1 item, got %d", len(emp2Items))
+	}
+}
+
+func TestInventoryService_CreateItem_RejectsSerialNumberCurrentlyInUse(t *testing.T) {
+	repo := newStubInventoryRepo()
+	svc := NewInventoryService(repo, nil, &stubAuditService{})
+
+	emp1 := uint(10)
+	emp2 := uint(20)
+	asgn := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	item := &domain.InventoryItem{
+		DeviceType:     "Laptop",
+		Brand:          "Apple",
+		Model:          "MacBook Air",
+		SerialNumber:   "MBA-ACTIVE-1",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp1,
+		AssignmentDate: &asgn,
+	}
+	if err := svc.CreateItem(item, "emp1"); err != nil {
+		t.Fatalf("initial create failed: %v", err)
+	}
+
+	dup := &domain.InventoryItem{
+		DeviceType:     "Laptop",
+		Brand:          "Apple",
+		Model:          "MacBook Air",
+		SerialNumber:   "MBA-ACTIVE-1",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp2,
+		AssignmentDate: &asgn,
+	}
+	err := svc.CreateItem(dup, "emp2")
+	if !errors.Is(err, ErrSerialNumberInUse) {
+		t.Fatalf("expected ErrSerialNumberInUse, got %v", err)
+	}
+}
+
+func TestInventoryService_CreateItem_RestoresSoftDeletedItemBySerialNumber(t *testing.T) {
+	repo := newStubInventoryRepo()
+	svc := NewInventoryService(repo, nil, &stubAuditService{})
+
+	emp1 := uint(10)
+	emp2 := uint(20)
+	asgn := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	item := &domain.InventoryItem{
+		DeviceType:     "Mouse",
+		Brand:          "Logitech",
+		Model:          "MX Master 3S",
+		SerialNumber:   "MX-DEL-1",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp1,
+		AssignmentDate: &asgn,
+	}
+	if err := svc.CreateItem(item, "emp1"); err != nil {
+		t.Fatalf("initial create failed: %v", err)
+	}
+	originalID := item.ID
+
+	if err := svc.DeleteItem(originalID, "hr"); err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+
+	recreated := &domain.InventoryItem{
+		DeviceType:     "Mouse",
+		Brand:          "Logitech",
+		Model:          "MX Master 3S",
+		SerialNumber:   "MX-DEL-1",
+		Status:         domain.InventoryStatusInUse,
+		EmployeeID:     &emp2,
+		AssignmentDate: &asgn,
+	}
+	if err := svc.CreateItem(recreated, "emp2"); err != nil {
+		t.Fatalf("expected soft-deleted item to be restored, got %v", err)
+	}
+	if recreated.ID != originalID || recreated.Deleted {
+		t.Errorf("expected restored item ID %d with Deleted=false, got ID=%d Deleted=%v", originalID, recreated.ID, recreated.Deleted)
+	}
+}
+
+func TestInventoryService_CreateItem_RejectsDuplicateStockItemBySerialNumber(t *testing.T) {
+	repo := newStubInventoryRepo()
+	svc := NewInventoryService(repo, nil, &stubAuditService{})
+
+	first := &domain.InventoryItem{
+		DeviceType:   "Monitor",
+		Brand:        "LG",
+		Model:        "27UK850",
+		SerialNumber: "LG-STOCK-1",
+		Status:       domain.InventoryStatusInStock,
+	}
+	if err := svc.CreateItem(first, "hr"); err != nil {
+		t.Fatalf("first create failed: %v", err)
+	}
+
+	dup := &domain.InventoryItem{
+		DeviceType:   "Monitor",
+		Brand:        "LG",
+		Model:        "27UK850",
+		SerialNumber: "LG-STOCK-1",
+		Status:       domain.InventoryStatusInStock,
+	}
+	if err := svc.CreateItem(dup, "hr"); !errors.Is(err, ErrSerialNumberExists) {
+		t.Fatalf("expected ErrSerialNumberExists, got %v", err)
 	}
 }
