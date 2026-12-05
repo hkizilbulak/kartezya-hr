@@ -63,6 +63,12 @@ func NewDatabase(cfg *config.Config) *Database {
 		log.Printf("WARNING: failed to sync critical id sequences: %v", err)
 	}
 
+	// Backfill inventory assignment histories (active + audit-log recovery) independently
+	// of AutoMigrate when the history table already exists.
+	if _, err := BackfillInventoryHistories(db); err != nil {
+		log.Printf("WARNING: failed to backfill inventory histories: %v", err)
+	}
+
 	return database
 }
 

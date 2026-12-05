@@ -2,11 +2,17 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"kartezya-hr/internal/domain"
 	"kartezya-hr/internal/repository"
 	"kartezya-hr/internal/types"
+)
+
+var (
+	ErrSerialNumberInUse  = errors.New("serial number is currently assigned to another employee")
+	ErrSerialNumberExists = errors.New("inventory item with this serial number already exists")
 )
 
 type InventoryService interface {
@@ -55,11 +61,91 @@ func (s *inventoryService) validateItem(item *domain.InventoryItem) error {
 }
 
 func (s *inventoryService) CreateItem(item *domain.InventoryItem, createdBy string) error {
+	item.SerialNumber = strings.TrimSpace(item.SerialNumber)
+
 	if err := s.validateItem(item); err != nil {
 		return err
 	}
 
+	var existingBefore *domain.InventoryItem
+	reassigned := false
+
 	err := s.inventoryRepo.Transaction(func(txRepo repository.InventoryRepository) error {
+		if item.SerialNumber != "" {
+			existing, err := txRepo.GetBySerialNumberForUpdate(item.SerialNumber)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				if !existing.Deleted && existing.Status == domain.InventoryStatusInUse && existing.EmployeeID != nil {
+					return ErrSerialNumberInUse
+				}
+
+				canReuse := (item.Status == domain.InventoryStatusInUse && item.EmployeeID != nil) || existing.Deleted
+				if !canReuse {
+					return ErrSerialNumberExists
+				}
+
+				snapshot := *existing
+				existingBefore = &snapshot
+				reassigned = true
+
+				existing.Deleted = false
+				existing.EmployeeID = item.EmployeeID
+				existing.Status = item.Status
+				existing.AssignmentDate = item.AssignmentDate
+				if item.DeviceType != "" {
+					existing.DeviceType = item.DeviceType
+				}
+				if item.Brand != "" {
+					existing.Brand = item.Brand
+				}
+				if item.Model != "" {
+					existing.Model = item.Model
+				}
+				existing.Notes = item.Notes
+				if item.Specifications != "" {
+					existing.Specifications = item.Specifications
+				} else if existing.Specifications == "" {
+					existing.Specifications = "{}"
+				}
+
+				if err := txRepo.Update(existing, createdBy); err != nil {
+					return err
+				}
+
+				if existing.Status == domain.InventoryStatusInUse && existing.EmployeeID != nil {
+					// Defensively close any dangling active history before creating a new assignment
+					if active, _ := txRepo.GetActiveHistoryByItemID(existing.ID); active != nil {
+						now := time.Now()
+						if err := txRepo.CloseActiveHistory(existing.ID, &now, domain.InventoryStatusReturned, "RETURNED", "", createdBy); err != nil {
+							return err
+						}
+					}
+
+					asgnDate := existing.AssignmentDate
+					if asgnDate == nil {
+						now := time.Now()
+						asgnDate = &now
+					}
+					history := domain.InventoryAssignmentHistory{
+						InventoryItemID: existing.ID,
+						EmployeeID:      existing.EmployeeID,
+						Status:          existing.Status,
+						Action:          "ASSIGNED",
+						AssignmentDate:  asgnDate,
+						Notes:           existing.Notes,
+					}
+					if err := txRepo.CreateHistory(&history, createdBy); err != nil {
+						return err
+					}
+				}
+
+				*item = *existing
+				return nil
+			}
+		}
+
 		if err := txRepo.Create(item, createdBy); err != nil {
 			return err
 		}
@@ -86,15 +172,29 @@ func (s *inventoryService) CreateItem(item *domain.InventoryItem, createdBy stri
 	})
 
 	if err == nil {
-		s.auditService.CreateAuditLog("InventoryItem", item.ID, "CREATE", nil, item, createdBy)
+		if reassigned {
+			s.auditService.CreateAuditLog("InventoryItem", item.ID, "UPDATE", existingBefore, item, createdBy)
+		} else {
+			s.auditService.CreateAuditLog("InventoryItem", item.ID, "CREATE", nil, item, createdBy)
+		}
 	}
 	return err
 }
 
 func (s *inventoryService) UpdateItem(item *domain.InventoryItem, modifiedBy string) error {
+	item.SerialNumber = strings.TrimSpace(item.SerialNumber)
+
 	existing, err := s.inventoryRepo.GetByID(item.ID)
 	if err != nil {
 		return err
+	}
+
+	if item.Specifications == "" {
+		if existing.Specifications != "" {
+			item.Specifications = existing.Specifications
+		} else {
+			item.Specifications = "{}"
+		}
 	}
 
 	prevStatus := existing.Status
