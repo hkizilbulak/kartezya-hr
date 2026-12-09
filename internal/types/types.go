@@ -365,6 +365,7 @@ type WorkDayReportExportRequest struct {
 	EndDate       string         `json:"end_date" binding:"required"`
 	CompanyID     *uint          `json:"company_id"`
 	DepartmentIDs []uint         `json:"department_ids"`
+	IsActive      *bool          `json:"is_active"`
 	ExportColumns []ColumnConfig `json:"export_columns" binding:"required"`
 }
 

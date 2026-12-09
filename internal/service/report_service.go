@@ -110,6 +110,7 @@ func (s *reportService) ExportWorkDayReportExcel(request *types.WorkDayReportExp
 		EndDate:       endDate,
 		CompanyID:     request.CompanyID,
 		DepartmentIDs: request.DepartmentIDs,
+		IsActive:      request.IsActive,
 	}
 
 	report, err := s.GetWorkDayReport(filter)

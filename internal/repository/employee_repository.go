@@ -1035,9 +1035,16 @@ func (r *employeeRepository) GetEmployeeCountByGrade() ([]interface{}, error) {
 // GetWorkDayReportData executes the work day report SQL query.
 // current_grade is ACTIVE EmployeeGrade SoT (not date-window history).
 // Work/leave day counting remains historical over [startDate, endDate].
+// When isActive is nil, both active and former employees are included.
 func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, companyID *uint, departmentIDs []uint, isActive *bool) ([]types.WorkDayReportRow, error) {
 	var rows []types.WorkDayReportRow
+	query, params := buildWorkDayReportQuery(startDate, endDate, companyID, departmentIDs, isActive)
 
+	err := r.db.Raw(query, params...).Scan(&rows).Error
+	return rows, err
+}
+
+func buildWorkDayReportQuery(startDate, endDate string, companyID *uint, departmentIDs []uint, isActive *bool) (string, []interface{}) {
 	employees := domain.GetTableName("hr_employees")
 	holidays := domain.GetTableName("hr_holidays")
 	workInfo := domain.GetTableName("hr_employee_work_information")
@@ -1193,22 +1200,18 @@ func (r *employeeRepository) GetWorkDayReportData(startDate, endDate string, com
 	// Exclude interns (job_position_id = 21)
 	query += fmt.Sprintf("\n\t\t\tAND NOT EXISTS (SELECT 1 FROM %s wi2 WHERE wi2.employee_id = e.id AND wi2.job_position_id = 21 AND wi2.deleted = false AND wi2.start_date <= $1::date AND (wi2.end_date IS NULL OR wi2.end_date >= $1::date))", workInfo)
 
-	// Add active/passive filter
+	// Add active/passive filter (nil = all employees: active + former)
 	if isActive != nil {
 		if *isActive {
 			query += "\n\t\t\tAND e.leave_date IS NULL"
 		} else {
 			query += "\n\t\t\tAND e.leave_date IS NOT NULL"
 		}
-	} else {
-		// Default: only active employees
-		query += "\n\t\t\tAND e.leave_date IS NULL"
 	}
 
 	query += "\n\t\tORDER BY e.id"
 
-	err := r.db.Raw(query, params...).Scan(&rows).Error
-	return rows, err
+	return query, params
 }
 
 // gradeReportExperienceExprSQL returns fractional years of experience from

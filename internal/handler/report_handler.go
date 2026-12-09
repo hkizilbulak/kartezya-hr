@@ -41,7 +41,7 @@ func NewReportHandler(reportService service.ReportService, emailService service.
 // @Param company_id query uint false "Company ID"
 // @Param department_ids query []int false "Department IDs (supports repeated param or comma separated), example: department_ids=1&department_ids=2 or department_ids=1,2"
 // @Param department_id query int false "Legacy single department ID (backward compatibility)"
-// @Param is_active query bool false "Is Active" default(true)
+// @Param is_active query bool false "Is Active (true: active only, false: former only, omitted: all)"
 // @Success 200 {object} types.WorkDayReportResponse
 // @Failure 400 {object} map[string]string
 // @Failure 500 {object} map[string]string
@@ -123,7 +123,11 @@ func (h *ReportHandler) GetWorkDayReport(c *gin.Context) {
 	}
 
 	if isActiveStr := c.Query("is_active"); isActiveStr != "" {
-		isActiveBool := isActiveStr == "true"
+		isActiveBool, parseErr := strconv.ParseBool(isActiveStr)
+		if parseErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid is_active value"})
+			return
+		}
 		filter.IsActive = &isActiveBool
 	}
 
