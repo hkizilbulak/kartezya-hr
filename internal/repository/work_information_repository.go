@@ -48,7 +48,9 @@ func (r *workInformationRepository) GetByEmployeeID(employeeID uint) ([]domain.E
 	var workInfos []domain.EmployeeWorkInformation
 	err := r.db.Preload("Employee").Preload("Company").Preload("Department").Preload("JobPosition").
 		Where("employee_id = ? AND deleted = ?", employeeID, false).
-		Order("start_date DESC").
+		// id DESC breaks start_date ties the same way as currentWorkInformationCondition,
+		// so the displayed "current" record matches the one Employees filters use.
+		Order("start_date DESC, id DESC").
 		Find(&workInfos).Error
 	return workInfos, err
 }
