@@ -198,12 +198,13 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s c ON c.id = d.company_id AND c.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(c.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
 				domain.GetTableName("hr_companies"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", company)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", company)+"%")
 		}
 
 		if department, ok := filters["department"]; ok {
@@ -212,11 +213,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s d ON d.id = wi.department_id AND d.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(d.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", department)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", department)+"%")
 		}
 
 		if jobTitle, ok := filters["job_title"]; ok {
@@ -225,19 +227,21 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s jp ON jp.id = wi.job_position_id AND jp.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(jp.title), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_job_positions"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
 		}
 
 		if companyID, ok := filters["company_id"]; ok {
-			query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+			query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employees"),
-				domain.GetTableName("hr_employee_work_information"))).
+				domain.GetTableName("hr_employee_work_information"),
+				currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 				Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 					domain.GetTableName("hr_departments"),
 					domain.GetTableName("hr_departments"),
@@ -251,11 +255,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 			if departmentIDSlice, ok := departmentIDs.([]int); ok && len(departmentIDSlice) > 0 {
 				// If company_id was not provided, we need to add the JOINs
 				if _, hasCompany := filters["company_id"]; !hasCompany {
-					query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+					query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employees"),
-						domain.GetTableName("hr_employee_work_information"))).
+						domain.GetTableName("hr_employee_work_information"),
+						currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 						Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 							domain.GetTableName("hr_departments"),
 							domain.GetTableName("hr_departments"),
@@ -277,11 +282,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				hasWorkInfoJoin = true
 			}
 			if !hasWorkInfoJoin {
-				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employees"),
-					domain.GetTableName("hr_employee_work_information")))
+					domain.GetTableName("hr_employee_work_information"),
+					currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information"))))
 			}
 			if !hasDepartmentJoin {
 				query = query.Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
@@ -358,12 +364,13 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s c ON c.id = d.company_id AND c.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(c.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
 				domain.GetTableName("hr_companies"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", company)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", company)+"%")
 		}
 		if department, ok := filters["department"]; ok {
 			countQuery = countQuery.Where(fmt.Sprintf(`EXISTS (
@@ -371,11 +378,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s d ON d.id = wi.department_id AND d.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(d.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", department)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", department)+"%")
 		}
 		if jobTitle, ok := filters["job_title"]; ok {
 			countQuery = countQuery.Where(fmt.Sprintf(`EXISTS (
@@ -383,18 +391,20 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 				JOIN %s jp ON jp.id = wi.job_position_id AND jp.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(jp.title), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_job_positions"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
 		}
 		if companyID, ok := filters["company_id"]; ok {
-			countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+			countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employees"),
-				domain.GetTableName("hr_employee_work_information"))).
+				domain.GetTableName("hr_employee_work_information"),
+				currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 				Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 					domain.GetTableName("hr_departments"),
 					domain.GetTableName("hr_departments"),
@@ -406,11 +416,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 		if departmentIDs, ok := filters["department_ids"]; ok {
 			if departmentIDSlice, ok := departmentIDs.([]int); ok && len(departmentIDSlice) > 0 {
 				if _, hasCompany := filters["company_id"]; !hasCompany {
-					countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+					countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employees"),
-						domain.GetTableName("hr_employee_work_information"))).
+						domain.GetTableName("hr_employee_work_information"),
+						currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 						Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 							domain.GetTableName("hr_departments"),
 							domain.GetTableName("hr_departments"),
@@ -424,11 +435,12 @@ func (r *employeeRepository) GetAllWithFilters(limit, offset int, sortParams typ
 		if manager, ok := filters["manager"]; ok {
 			if _, hasCompany := filters["company_id"]; !hasCompany {
 				if _, hasDepartmentIDs := filters["department_ids"]; !hasDepartmentIDs {
-					countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false`,
+					countQuery = countQuery.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employees"),
-						domain.GetTableName("hr_employee_work_information"))).
+						domain.GetTableName("hr_employee_work_information"),
+						currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 						Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 							domain.GetTableName("hr_departments"),
 							domain.GetTableName("hr_departments"),
@@ -528,12 +540,13 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 				JOIN %s c ON c.id = d.company_id AND c.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(c.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
 				domain.GetTableName("hr_companies"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", company)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", company)+"%")
 		}
 
 		// Department name filter (case-insensitive LIKE)
@@ -543,11 +556,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 				JOIN %s d ON d.id = wi.department_id AND d.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(d.name), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_departments"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", department)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", department)+"%")
 		}
 
 		// Job title filter (case-insensitive LIKE)
@@ -557,11 +571,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 				JOIN %s jp ON jp.id = wi.job_position_id AND jp.deleted = false
 				WHERE wi.employee_id = %s.id
 				AND wi.deleted = false
+				AND %s
 				AND regexp_replace(LOWER(jp.title), '\\s+', '', 'g') LIKE regexp_replace(LOWER(?), '\\s+', '', 'g')
 			)`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_job_positions"),
-				domain.GetTableName("hr_employees")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
+				domain.GetTableName("hr_employees"), currentWorkInformationCondition("wi")), "%"+fmt.Sprintf("%v", jobTitle)+"%")
 		}
 
 		// Identity number filter
@@ -599,22 +614,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 
 		// Company and Department filters need JOIN with work information
 		if companyID, ok := filters["company_id"]; ok {
-			query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-				AND %s.deleted = false 
-				AND %s.id = (
-					SELECT id FROM %s 
-					WHERE employee_id = %s.id 
-					AND deleted = false 
-					ORDER BY start_date DESC 
-					LIMIT 1
-				)`,
+			query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employee_work_information"),
 				domain.GetTableName("hr_employees"),
 				domain.GetTableName("hr_employee_work_information"),
-				domain.GetTableName("hr_employee_work_information"),
-				domain.GetTableName("hr_employee_work_information"),
-				domain.GetTableName("hr_employees"))).
+				currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 				Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 					domain.GetTableName("hr_departments"),
 					domain.GetTableName("hr_departments"),
@@ -628,22 +633,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 			if departmentIDSlice, ok := departmentIDs.([]int); ok && len(departmentIDSlice) > 0 {
 				// If we haven't joined yet (no company filter), do the join with latest work information
 				if _, hasCompany := filters["company_id"]; !hasCompany {
-					query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-						AND %s.deleted = false 
-						AND %s.id = (
-							SELECT id FROM %s 
-							WHERE employee_id = %s.id 
-							AND deleted = false 
-							ORDER BY start_date DESC 
-							LIMIT 1
-						)`,
+					query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employee_work_information"),
 						domain.GetTableName("hr_employees"),
 						domain.GetTableName("hr_employee_work_information"),
-						domain.GetTableName("hr_employee_work_information"),
-						domain.GetTableName("hr_employee_work_information"),
-						domain.GetTableName("hr_employees")))
+						currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information"))))
 				}
 				query = query.Where(fmt.Sprintf("%s.department_id IN ?", domain.GetTableName("hr_employee_work_information")), departmentIDSlice)
 			}
@@ -651,22 +646,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 			// Handle single department ID for backward compatibility - only check current/latest department
 			// If we haven't joined yet (no company filter), do the join with latest work information
 			if _, hasCompany := filters["company_id"]; !hasCompany {
-				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-					AND %s.deleted = false 
-					AND %s.id = (
-						SELECT id FROM %s 
-						WHERE employee_id = %s.id 
-						AND deleted = false 
-						ORDER BY start_date DESC 
-						LIMIT 1
-					)`,
+				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employees"),
 					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employees")))
+					currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information"))))
 			}
 			query = query.Where(fmt.Sprintf("%s.department_id = ?", domain.GetTableName("hr_employee_work_information")), departmentID)
 		}
@@ -689,22 +674,12 @@ func (r *employeeRepository) GetTotalCountWithFilters(filters map[string]interfa
 
 			// Add work info join if not already present
 			if !hasWorkInfoJoin {
-				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-						AND %s.deleted = false 
-						AND %s.id = (
-							SELECT id FROM %s 
-							WHERE employee_id = %s.id 
-							AND deleted = false 
-							ORDER BY start_date DESC 
-							LIMIT 1
-						)`,
+				query = query.Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employee_work_information"),
 					domain.GetTableName("hr_employees"),
 					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employee_work_information"),
-					domain.GetTableName("hr_employees")))
+					currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information"))))
 			}
 
 			// Add department join if not already present
@@ -823,22 +798,12 @@ func (r *employeeRepository) GetEmployeeCountByPosition() ([]interface{}, error)
 
 	var results []PositionCount
 	err := r.db.Model(&domain.Employee{}).
-		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-			AND %s.deleted = false 
-			AND %s.id = (
-				SELECT id FROM %s 
-				WHERE employee_id = %s.id 
-				AND deleted = false 
-				ORDER BY start_date DESC 
-				LIMIT 1
-			)`,
+		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employees"),
 			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employees"))).
+			currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 		Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.job_position_id AND %s.deleted = false",
 			domain.GetTableName("hr_job_positions"),
 			domain.GetTableName("hr_job_positions"),
@@ -873,22 +838,12 @@ func (r *employeeRepository) GetEmployeeCountByCompanyDepartment() ([]interface{
 
 	var results []CompanyDepartmentCount
 	err := r.db.Model(&domain.Employee{}).
-		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-			AND %s.deleted = false 
-			AND %s.id = (
-				SELECT id FROM %s 
-				WHERE employee_id = %s.id 
-				AND deleted = false 
-				ORDER BY start_date DESC 
-				LIMIT 1
-			)`,
+		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employees"),
 			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employees"))).
+			currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 		Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 			domain.GetTableName("hr_departments"),
 			domain.GetTableName("hr_departments"),
@@ -938,22 +893,12 @@ func (r *employeeRepository) GetInternCountByCompanyDepartment() ([]interface{},
 
 	var results []CompanyDepartmentCount
 	err := r.db.Model(&domain.Employee{}).
-		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id 
-			AND %s.deleted = false 
-			AND %s.id = (
-				SELECT id FROM %s 
-				WHERE employee_id = %s.id 
-				AND deleted = false 
-				ORDER BY start_date DESC 
-				LIMIT 1
-			)`,
+		Joins(fmt.Sprintf(`JOIN %s ON %s.employee_id = %s.id AND %s.deleted = false AND %s`,
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employee_work_information"),
 			domain.GetTableName("hr_employees"),
 			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employee_work_information"),
-			domain.GetTableName("hr_employees"))).
+			currentWorkInformationCondition(domain.GetTableName("hr_employee_work_information")))).
 		Joins(fmt.Sprintf("JOIN %s ON %s.id = %s.department_id AND %s.deleted = false",
 			domain.GetTableName("hr_departments"),
 			domain.GetTableName("hr_departments"),
